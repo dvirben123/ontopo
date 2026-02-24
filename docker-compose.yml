@@ -1,0 +1,129 @@
+services:
+  # ─── Kafka (Redpanda) ────────────────────────────────────────────────────────
+  redpanda:
+    image: redpandadata/redpanda:v23.3.11
+    container_name: redpanda
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+      - --mode dev-container
+      - --smp 1
+      - --default-log-level=warn
+    ports:
+      - "19092:19092"
+      - "18081:18081"
+      - "18082:18082"
+      - "9644:9644"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy|True' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - ontopo-net
+
+  # ─── Redpanda Console (UI) ───────────────────────────────────────────────────
+  redpanda-console:
+    image: redpandadata/console:v2.4.5
+    container_name: redpanda-console
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+    networks:
+      - ontopo-net
+
+  # ─── Init Kafka: Create Topic ────────────────────────────────────────────────
+  init-kafka:
+    image: redpandadata/redpanda:v23.3.11
+    container_name: init-kafka
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Creating topic notifications.v1..."
+        rpk topic create notifications.v1 --brokers redpanda:9092 --partitions 3 --replicas 1 || echo "Topic may already exist"
+        echo "Topic setup complete"
+    networks:
+      - ontopo-net
+
+  # ─── MongoDB ─────────────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7
+    container_name: mongo
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - ontopo-net
+
+  # ─── NestJS Notification Service ────────────────────────────────────────────
+  notification-service:
+    build:
+      context: ./apps/notification-service
+      dockerfile: Dockerfile
+    container_name: notification-service
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      init-kafka:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      JWT_SECRET: ontopo-secret
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: notifications.v1
+      MONGODB_URI: mongodb://mongo:27017/ontopo
+    networks:
+      - ontopo-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ─── Vue 3 Frontend ──────────────────────────────────────────────────────────
+  notification-center:
+    build:
+      context: ./apps/notification-center
+      dockerfile: Dockerfile
+    container_name: notification-center
+    depends_on:
+      notification-service:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+    networks:
+      - ontopo-net
+
+networks:
+  ontopo-net:
+    driver: bridge
+
+volumes:
+  mongo_data:
