@@ -51,7 +51,7 @@ export const useNotificationStore = defineStore('notifications', () => {
       jwtToken.value = access_token
 
       // 2. Fetch history
-      const historyRes = await fetch(`${API_BASE}/notifications?userId=${userId}`, {
+      const historyRes = await fetch(`${API_BASE}/notifications`, {
         headers: { Authorization: `Bearer ${access_token}` },
       })
 

@@ -3,7 +3,6 @@ import {
   Get,
   Patch,
   Param,
-  Query,
   Req,
   UseGuards,
   Sse,
@@ -35,8 +34,8 @@ export class NotificationsController {
   }
 
   @Get()
-  async getNotifications(@Req() req: any, @Query('userId') queryUserId?: string) {
-    const userId: string = queryUserId || req.user.userId;
+  async getNotifications(@Req() req: any) {
+    const userId: string = req.user.userId;
     return this.notificationsService.findByUser(userId);
   }
 
