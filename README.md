@@ -62,7 +62,6 @@ A quick reference for evaluators — the full reasoning is in the numbered secti
 | **Schema management** | Mongoose `@Schema` + `SchemaFactory` | Schema defined in code via decorators; indexes declared alongside the schema | MongoDB is schema-less at the storage layer — enforce validation in the application (Mongoose) and via JSON Schema validators if needed |
 | **JWT** | Symmetric HS256 | Simple for a single-service demo | Must switch to RS256 (asymmetric) when multiple services need to verify tokens independently |
 | **Fan-out** | In-memory RxJS Subject | Perfect for a single-replica deployment; zero dependencies | Breaks in multi-replica — must replace with Redis Pub/Sub before horizontal scaling (see §13) |
-| **CORS** | `origin: '*'` | Allows the nginx-proxied frontend to reach the API in any Docker network config | Must be locked to specific origins in production |
 
 ---
 
