@@ -19,6 +19,9 @@ export class Notification {
   @Prop({ type: String, default: null })
   userId: string | null;
 
+  @Prop({ type: String, default: null })
+  messageId: string | null;
+
   @Prop({ required: true, enum: ['user_notification', 'system_alert'] })
   type: 'user_notification' | 'system_alert';
 
@@ -43,3 +46,5 @@ NotificationSchema.index(
   { userId: 1, createdAt: -1 },
   { partialFilterExpression: { isRead: false } },
 );
+// Deduplication: sparse unique index so null messageIds are excluded
+NotificationSchema.index({ messageId: 1 }, { unique: true, sparse: true });

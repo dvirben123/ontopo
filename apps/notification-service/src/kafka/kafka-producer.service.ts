@@ -39,12 +39,12 @@ export class KafkaProducerService implements OnModuleInit, OnModuleDestroy {
     this.logger.error('Failed to connect Kafka producer after all retries');
   }
 
-  async produce(topic: string, message: Record<string, any>): Promise<void> {
+  async produce(topic: string, message: Record<string, any>, key?: string): Promise<void> {
     if (!this.isConnected) throw new Error('Kafka producer not connected');
 
     await this.producer.send({
       topic,
-      messages: [{ value: JSON.stringify(message) }],
+      messages: [{ key: key ?? null, value: JSON.stringify(message) }],
     });
 
     // Emit to monitor

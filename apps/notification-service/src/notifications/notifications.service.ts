@@ -18,6 +18,7 @@ export interface NotificationEvent {
   title: string;
   message: string;
   payload?: Record<string, any>;
+  messageId?: string;
 }
 
 @Injectable()
@@ -30,18 +31,28 @@ export class NotificationsService {
     private readonly notificationModel: Model<NotificationDocument>,
   ) {}
 
-  async saveNotification(event: NotificationEvent): Promise<NotificationDocument> {
-    const saved = await this.notificationModel.create({
-      userId: event.userId || null,
-      type: event.type,
-      title: event.title,
-      message: event.message,
-      payload: event.payload || null,
-      isRead: false,
-    });
-    this.eventSubject.next(saved);
-    this.logger.log(`Saved notification id=${saved.id}, type=${saved.type}`);
-    return saved;
+  async saveNotification(event: NotificationEvent): Promise<NotificationDocument | null> {
+    try {
+      const saved = await this.notificationModel.create({
+        userId: event.userId || null,
+        messageId: event.messageId || null,
+        type: event.type,
+        title: event.title,
+        message: event.message,
+        payload: event.payload || null,
+        isRead: false,
+      });
+      this.eventSubject.next(saved);
+      this.logger.log(`Saved notification id=${saved.id}, type=${saved.type}`);
+      return saved;
+    } catch (err: any) {
+      // MongoDB duplicate key error — message already processed
+      if (err?.code === 11000) {
+        this.logger.warn(`Duplicate notification skipped: messageId=${event.messageId}`);
+        return null;
+      }
+      throw err;
+    }
   }
 
   getStream(userId: string): Observable<MessageEvent> {

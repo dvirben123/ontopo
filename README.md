@@ -81,6 +81,10 @@ A quick reference for evaluators — the full reasoning is in the numbered secti
 12. [Database Schema](#12-database-schema)
 13. [Environment Variables](#13-environment-variables)
 14. [Engineering Improvements](#14-engineering-improvements)
+    - [13.1 Index Improvements](#131--index-improvements-mongodb--implemented)
+    - [13.2 Redis Cache Layer](#132--redis-cache-layer)
+    - [13.3 MongoDB Migration](#133--mongodb-migration--completed)
+    - [13.4 Message Deduplication](#134--message-deduplication--implemented)
 15. [Local Development](#15-local-development)
 
 ---
@@ -962,11 +966,70 @@ The `payload` field is a first-class sub-document in MongoDB, enabling dot-notat
 
 ---
 
+### 13.4 — Message Deduplication ✅ Implemented
+
+Kafka guarantees **at-least-once delivery** — in crash/restart scenarios the consumer may re-process a message it already handled. Without deduplication this results in duplicate notifications appearing in the feed and database.
+
+#### How it works
+
+Every event is assigned a `messageId` (UUID v4) at publish time and carried through the full pipeline:
+
+```
+POST /events  →  EventsService  →  Kafka (message key = messageId)
+                                        ↓
+                              KafkaConsumerService
+                                        ↓
+                              NotificationsService.saveNotification()
+                                        ↓
+                              MongoDB  ← unique sparse index on messageId
+```
+
+**Producer (`events.service.ts`)**
+- `randomUUID()` is generated once per publish call and attached to the event payload as `messageId`
+- The same UUID is passed as the Kafka message `key`, routing messages with the same key to the same partition for consistent ordering
+
+**Schema (`notification.schema.ts`)**
+- `messageId: string | null` field added
+- A **sparse unique index** is created on `messageId`:
+  ```js
+  NotificationSchema.index({ messageId: 1 }, { unique: true, sparse: true })
+  ```
+  `sparse: true` excludes documents where `messageId` is `null`, so legacy or manually-created notifications without a `messageId` are not affected by the constraint
+
+**Service (`notifications.service.ts`)**
+- `saveNotification` wraps the insert in a try/catch
+- MongoDB error code **`11000`** (duplicate key violation) is caught and **silently skipped** with a `WARN` log instead of throwing — the consumer continues processing subsequent messages without interruption
+
+```ts
+} catch (err: any) {
+  if (err?.code === 11000) {
+    this.logger.warn(`Duplicate notification skipped: messageId=${event.messageId}`);
+    return null;
+  }
+  throw err;
+}
+```
+
+**Consumer (`notifications.consumer.ts`)**
+- Early-returns when `saveNotification` returns `null` (duplicate case), preventing unnecessary downstream work
+
+#### Why this approach
+
+| Property | Behaviour |
+|----------|-----------|
+| **Idempotent** | Re-delivering the same `messageId` is a no-op |
+| **Atomic** | The unique index check is a single MongoDB operation — no separate read-before-write race condition |
+| **Backward compatible** | `sparse` index means existing documents with `null` `messageId` are unaffected |
+| **Observable** | Skipped duplicates appear as `WARN` log lines, so they are visible in monitoring without polluting error metrics |
+
+---
+
 ### Summary
 
 | Improvement | Effort | Impact | Status |
 |-------------|--------|--------|--------|
 | **Compound + partial indexes** | 1 hour | Eliminates sort overhead and in-memory filtering on every connect | ✅ Done — defined in `notification.schema.ts` |
+| **Message deduplication** | 1 hour | Prevents duplicate notifications on Kafka re-delivery; atomic via MongoDB unique index | ✅ Done — `messageId` sparse unique index + error code `11000` handling |
 | **Redis cache (history + unread)** | 1 day | Removes DB hits on reconnect bursts; required for multi-pod SSE fan-out | Next priority |
 | **Redis Pub/Sub fan-out** | 1 day | Makes SSE fan-out stateless across pods | Before horizontal scaling |
 | **MongoDB migration** | 1 week | Horizontal write scale, native sharding, richer payload queries | ✅ Done |

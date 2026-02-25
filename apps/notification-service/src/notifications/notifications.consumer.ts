@@ -31,7 +31,8 @@ export class NotificationsConsumer implements OnModuleInit {
             message: message.message,
           });
 
-          await this.notificationsService.saveNotification(message);
+          const saved = await this.notificationsService.saveNotification(message);
+          if (!saved) return; // duplicate — already logged inside saveNotification
         },
       );
       this.logger.log(`Subscribed to topic: ${this.topic}`);
